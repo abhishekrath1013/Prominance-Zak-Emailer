@@ -3,9 +3,9 @@
 Usage:  python build/build_assets.py <logos_dir> <reference_slices_dir>
 
 <logos_dir>             folder with the PNGs from the logo zip
-<reference_slices_dir>  folder with 8_01.jpg, 8_03.gif, 8_04.jpg from the reference emailer
+<reference_slices_dir>  folder with 8_03.gif and 8_04.jpg from the reference emailer
 """
-import base64, io, os, random, shutil, subprocess, sys
+import base64, io, shutil, subprocess, sys
 from pathlib import Path
 
 import imageio_ffmpeg
@@ -16,6 +16,7 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "emailer" / "images"
 VIDEO = ROOT / "05 Days to go_051226.mp4"
+TEAM = ROOT / "build" / "team-photo.jpg"
 LOGOS = Path(sys.argv[1])
 REF = Path(sys.argv[2])
 FF = imageio_ffmpeg.get_ffmpeg_exe()
@@ -55,65 +56,6 @@ def paper_tile():
     return im
 
 
-# ---------------------------------------------------------------- torn window
-def jagged(x, y, w, h, step, lo, hi, rnd):
-    """Points around a rectangle, each pushed outward by a random amount."""
-    pts = []
-    edges = [((x, y), (x + w, y), (0, -1)), ((x + w, y), (x + w, y + h), (1, 0)),
-             ((x + w, y + h), (x, y + h), (0, 1)), ((x, y + h), (x, y), (-1, 0))]
-    for (a, b, n) in edges:
-        length = abs(b[0] - a[0]) + abs(b[1] - a[1])
-        count = max(3, int(length / step))
-        for i in range(count):
-            t = (i + (rnd.uniform(-.3, .3) if i else 0)) / count
-            off = rnd.uniform(lo, hi)
-            pts.append((a[0] + (b[0] - a[0]) * t + n[0] * off, a[1] + (b[1] - a[1]) * t + n[1] * off))
-    return pts
-
-
-def poly(pts):
-    return "M" + " L".join(f"{px:.1f},{py:.1f}" for px, py in pts) + "Z"
-
-
-def torn_svg(w, h, pad, inner, seed, flap=1.0, uid="a", shade_w=13, shade_o=.38):
-    rnd = random.Random(seed)
-    iw, ih = w - 2 * pad, h - 2 * pad
-    hole = jagged(pad, pad, iw, ih, 34, -5, 5, rnd)
-    rim = jagged(pad, pad, iw, ih, 26, 3, 10, rnd)
-    outer = []
-    base = jagged(pad, pad, iw, ih, 44, 7, 11, rnd)
-    flaps = ""
-    for i, p in enumerate(base):
-        q = base[(i + 1) % len(base)]
-        mx, my = (p[0] + q[0]) / 2, (p[1] + q[1]) / 2
-        dx, dy = mx - w / 2, my - h / 2
-        if abs(dx) / iw > abs(dy) / ih:
-            nx, ny = (1 if dx > 0 else -1), 0
-        else:
-            nx, ny = 0, (1 if dy > 0 else -1)
-        reach = rnd.uniform(2, pad - 12) * flap
-        slide = rnd.uniform(-16, 16)
-        tip = (mx + nx * reach + (slide if ny else 0), my + ny * reach + (slide if nx else 0))
-        outer += [p, tip]
-        shade = rnd.choice(["#0b6a33", "#128a43", "#1b9d4e", "#0e7a3a"])
-        flaps += f'<path d="{poly([p, tip, (mx, my)])}" fill="{shade}"/>'
-        flaps += f'<path d="{poly([(mx, my), tip, q])}" fill="url(#g{uid})"/>'
-    return f'''<svg width="{w}" height="{h}" viewBox="0 0 {w} {h}" style="display:block;overflow:visible">
-<defs>
- <linearGradient id="g{uid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2bb35f"/><stop offset="1" stop-color="#0f7638"/></linearGradient>
- <filter id="r{uid}" x="-15%" y="-15%" width="130%" height="130%">
-  <feTurbulence type="fractalNoise" baseFrequency="0.06" numOctaves="4" seed="{seed}"/>
-  <feDisplacementMap in="SourceGraphic" scale="9" xChannelSelector="R" yChannelSelector="G"/></filter>
- <filter id="s{uid}" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="7" stdDeviation="7" flood-color="#000" flood-opacity=".30"/></filter>
- <filter id="b{uid}" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="6"/></filter>
- <mask id="m{uid}" maskUnits="userSpaceOnUse" x="0" y="0" width="{w}" height="{h}"><path d="{poly(hole)}" fill="#fff" filter="url(#r{uid})"/></mask>
-</defs>
-<g filter="url(#s{uid})"><g filter="url(#r{uid})"><path d="{poly(outer)}" fill="#128a43"/>{flaps}</g></g>
-<g filter="url(#s{uid})"><path d="{poly(rim)}" fill="#fbfbf8" filter="url(#r{uid})"/></g>
-<g mask="url(#m{uid})">{inner}<path d="{poly(hole)}" fill="none" stroke="#000" stroke-opacity="{shade_o}" stroke-width="{shade_w}" filter="url(#b{uid})"/></g>
-</svg>'''
-
-
 def shoot(browser, html, w, h, path, transparent=False, scale=2):
     pg = browser.new_page(viewport={"width": w, "height": h}, device_scale_factor=scale)
     pg.set_content(f"<!doctype html><html><head>{FONT}<style>*{{margin:0;padding:0;box-sizing:border-box}}"
@@ -132,21 +74,13 @@ def shoot(browser, html, w, h, path, transparent=False, scale=2):
         im.save(path, optimize=True)
 
 
-def frame(t):
-    raw = subprocess.run([FF, "-v", "error", "-ss", str(t), "-i", str(VIDEO), "-frames:v", "1",
-                          "-f", "image2pipe", "-vcodec", "png", "-"], capture_output=True, check=True).stdout
-    return Image.open(io.BytesIO(raw)).convert("RGB")
-
-
 # ---------------------------------------------------------------- hero
 def hero(browser, tile):
-    W, H = 600, 778
-    photo = frame(23.2).crop((0, 548, 1080, 1318))
-    photo = ImageEnhance.Brightness(photo).enhance(1.06)
-    photo = ImageEnhance.Contrast(photo).enhance(1.05)
-    photo = photo.filter(ImageFilter.UnsharpMask(radius=1.4, percent=70, threshold=2))
-    inner = (f'<image href="{uri(photo, "JPEG", quality=94)}" x="26" y="26" width="524" height="374" '
-             'preserveAspectRatio="xMidYMid slice"/>')
+    W, H = 600, 766
+    # Trim only ceiling and bare carpet: everyone, the stand and the three show logos stay in frame.
+    photo = Image.open(TEAM).convert("RGB").crop((0, 45, 1280, 830))
+    photo = ImageEnhance.Contrast(photo).enhance(1.04)
+    photo = photo.filter(ImageFilter.UnsharpMask(radius=1.2, percent=45, threshold=2))
     zdw = logo("Doors-Logo-B-PNG.png")
     html = f'''
 <div style="position:relative;width:{W}px;height:{H}px;background:url({uri(tile)});background-size:200px 200px">
@@ -166,8 +100,9 @@ def hero(browser, tile):
   <div style="font-size:50px;line-height:54px;font-weight:200;letter-spacing:-.5px">One roof,</div>
   <div style="font-size:55px;line-height:62px;font-weight:700;letter-spacing:-1.4px;color:{BLUE}">three trade fairs.</div>
  </div>
- <div style="position:absolute;left:12px;top:312px">{torn_svg(576, 426, 26, inner, 11, uid="h")}</div>
- <div style="position:absolute;left:50%;transform:translateX(-50%);top:662px;display:flex;align-items:center;
+ <img src="{uri(photo, "JPEG", quality=95)}" style="position:absolute;left:0;top:326px;width:600px;height:368px">
+ <div style="position:absolute;left:0;top:323px;width:600px;height:3px;background:linear-gradient(90deg,{BLUE},{GREEN})"></div>
+ <div style="position:absolute;left:50%;transform:translateX(-50%);top:655px;display:flex;align-items:center;
       background:#101213;border:3px solid #1a9a4a;border-radius:14px;padding:11px 24px 12px;color:#fff;white-space:nowrap;
       box-shadow:0 10px 22px rgba(0,0,0,.28)">
   <div style="text-align:center">
@@ -184,16 +119,10 @@ def hero(browser, tile):
     shoot(browser, html, W, H, OUT / "hero.jpg")
 
 
-# ---------------------------------------------------------------- partner window
-def partner(browser):
-    hop = logo("Copy of HOP LOGO NEW.png")
-    lw = 140
-    lh = lw * hop.height / hop.width
-    inner = (f'<rect width="212" height="152" fill="#fdfdfc"/>'
-             f'<image href="{uri(hop)}" x="{(212 - lw) / 2}" y="{(152 - lh) / 2 - 1}" width="{lw}" height="{lh}"/>')
-    art = torn_svg(212, 152, 24, inner, 29, flap=1.0, uid="p", shade_w=7, shade_o=.24)
-    shoot(browser, f'<div style="position:absolute;left:8px;top:4px">{art}</div>', 228, 176, OUT / "partner-hop.png",
-          transparent=True, scale=3)
+# ---------------------------------------------------------------- partner logo
+def partner():
+    art = logo("Copy of HOP LOGO NEW.png")
+    art.resize((540, round(540 * art.height / art.width)), Image.LANCZOS).save(OUT / "hop-logo.png", optimize=True)
 
 
 # ---------------------------------------------------------------- brand panels
@@ -343,9 +272,9 @@ if __name__ == "__main__":
     with sync_playwright() as p:
         b = p.chromium.launch()
         hero(b, tile)
-        partner(b)
         closing(b)
         b.close()
+    partner()
     panels()
     divider()
     if "--skip-video" not in sys.argv:
