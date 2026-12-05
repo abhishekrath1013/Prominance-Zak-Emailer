@@ -1,0 +1,6 @@
+# Raw source files (large / original client assets): kept locally only
+05 Days to go_051226.mp4
+*.zip
+
+__pycache__/
+build/_palette.png
